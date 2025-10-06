@@ -56,6 +56,6 @@ The final results include total energies and can be compared across different te
 
 ---
 
-## 📂 Directory Overview
+
 
 
