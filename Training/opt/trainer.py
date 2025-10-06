@@ -24,13 +24,14 @@ from data_loading import (
 from auxiliary_functions import extract_mols
 from callbacks import PrintMeanPredictionCallback, CustomSaveCallback
 
-Reaction = Tuple[str, str, str, tf.Tensor, Dict]  # type alias
+# Define a type alias for clarity
+Reaction = Tuple[str, str, str, tf.Tensor, Dict]
 
 
 class Trainer:
     """Full training manager for n-LMF models."""
 
-    # Conversion: Hartree → kcal/mol
+    # Conversion factor: Hartree → kcal/mol
     KCAL = tf.constant(627.5096080305927, dtype=tf.float32)
 
     def __init__(
@@ -50,20 +51,21 @@ class Trainer:
         epochs,
         debug_print: bool = False,
     ):
-        # Model & optimizer
+        """Initialize the Trainer with model, optimizer, datasets, and settings."""
+        # Neural network model and optimizer
         self.model = model
         self.optimizer = optimizer
 
-        # Flat list of all reactions (from multiple test sets)
+        # Build flat reaction list across all test sets
         self.reactions: List[Reaction] = build_reaction_list(
             testset_objects, a1, a2, testset_names
         )
 
-        # Dispersion params
+        # D4 dispersion parameters (optional)
         self.s6 = s6
         self.s8 = s8
 
-        # Training control
+        # Training parameters
         self.epochs = epochs
         self.testset_paths = testset_paths
         self.scale = scale
@@ -71,157 +73,159 @@ class Trainer:
         self.features = features
         self.neg_punish = neg_punish
 
-        # For normalization: number of reactions per test set
+        # Compute number of reactions per test set (used for normalization)
         self.group_size = {
             name: sum(1 for ts, *_ in self.reactions if ts == name)
             for name in testset_names
         }
 
-        # System info for logging
+        # Track process memory usage for logging
         self.process = psutil.Process(os.getpid())
 
-        # Lightweight callbacks: metrics & saving
+        # Lightweight callbacks for metrics and model saving
         self.metric_cb = PrintMeanPredictionCallback("training_metrics.txt")
-        self.save_cb   = CustomSaveCallback(
+        self.save_cb = CustomSaveCallback(
             base_output_path="weights_epoch", save_frequency=200
         )
         self.metric_cb.set_model(self.model)
         self.save_cb.set_model(self.model)
 
+        # Debug flag to enable verbose output for the first epochs
         self.debug_print = debug_print
 
     # ──────────────────────────────────────────────────────────
     def _reaction_forward(self, batch: Reaction) -> tf.Tensor:
         """
         Compute prediction and loss for a single reaction.
-
-        Parameters
-        ----------
-        batch : Reaction tuple
-            (testset_name, reaction_id, expr, exp_kcal, d4)
-
-        Returns
-        -------
-        loss : tf.Tensor
-            MAE (absolute error) for this reaction (scalar).
-        lmf_ : tf.Tensor
-            Predicted local mixing functions from NN.
-        ts_name : str
-            Testset name (for bookkeeping).
+        Returns per-reaction MAE and predicted LMFs.
         """
         ts_name, _r_id, expr, exp_kcal, d4 = batch
         mols = extract_mols(expr)
 
-        # Collect per-molecule data
+        # Collect per-molecule data from precomputed density files
         x_train_full = np.empty((0, 15), dtype=np.float32)
         w_lst, e1e_lst, d4_lst = [], [], []
         for mol in mols:
+            # Read one-electron + grid-level data
             e1e, feat, w, *_ = read_grid_points_for_molecule(
                 ts_name, mol, self.testset_paths
             )
+            # Concatenate features into full dataset
             x_train_full = np.concatenate((x_train_full, feat.T))
             w_lst.append(tf.constant(w, dtype=tf.float32))
             e1e_lst.append(tf.constant(e1e, dtype=tf.float32))
-            d4_lst.append(tf.constant(0.0, dtype=tf.float32))  # D4 currently stubbed
-            # If real D4 available:
+            # D4 dispersion currently disabled; placeholder for future
+            d4_lst.append(tf.constant(0.0, dtype=tf.float32))
+            # Example for enabling:
             # d4_lst.append(tf.constant(self.s6*d4[mol]['s6'] +
             #                           self.s8*d4[mol]['s8'] +
             #                           d4[mol]['s9'], dtype=tf.float32))
 
-        # Build NN inputs
+        # Prepare NN inputs: meta features (xm) and field features (xf)
         xm, xf = make_feature_matrices(x_train_full, self.features)
         xm = tf.convert_to_tensor(xm, dtype=tf.float32)
         xf = tf.convert_to_tensor(xf, dtype=tf.float32)
 
-        # Model forward pass
+        # Forward pass through NN model
         xc_block, lmf_ = self.model([xm, xf], training=True)
 
-        # Split spin-block energies, average
+        # Split into spin components and average α/β channels
         exc1, exc2 = tf.split(xc_block[:, 0:1], 2, axis=0)
         y_pred = (exc1 + exc2) / 2.0
 
-        # Aggregate to per-molecule energies
+        # Aggregate grid contributions to per-molecule total energies
         offset = 0
         e_mol_pred = {}
         for idx, mol in enumerate(mols):
             npts = w_lst[idx].shape[0]
-            exc_slice = tf.squeeze(y_pred[offset : offset + npts], axis=-1)
+            exc_slice = tf.squeeze(y_pred[offset:offset + npts], axis=-1)
             offset += npts
-            e_mol_pred[mol] = e1e_lst[idx] + tf.reduce_sum(exc_slice * w_lst[idx]) #+ d4_lst[idx]
+            # Hartree-level total energy (EXX + correlation + MP2 contribution)
+            e_mol_pred[mol] = e1e_lst[idx] + tf.reduce_sum(exc_slice * w_lst[idx])
 
-        # Evaluate reaction energy expression
+        # Evaluate reaction energy expression (sum of signed molecular energies)
         expr_tf = expr
         for m in mols:
             expr_tf = expr_tf.replace(f"['{m}']", f"e_mol_pred['{m}']")
-        e_react_pred = eval(expr_tf)  # safe because expr is controlled
+        e_react_pred = eval(expr_tf)  # Safe here: expressions are prevalidated
         pred_kcal = e_react_pred * self.KCAL
 
-        # Debug printing
+        # Optional debug: print per-molecule and reaction energies
         if self.debug_print:
             for mol, en in e_mol_pred.items():
-                tf.print("raw", mol, en, summarize=-1)   # Hartree
+                tf.print("raw", mol, en, summarize=-1)
             tf.print(_r_id, (tf.convert_to_tensor(0.0) + e_react_pred) * self.KCAL)
 
-        # Loss = absolute deviation from reference
+        # Loss = |predicted – reference| in kcal/mol
         loss = tf.abs(pred_kcal - exp_kcal)
         return loss, lmf_, ts_name
 
     # ──────────────────────────────────────────────────────────
     def train(self, checkpoint_dir: Path = Path(".")):
         """
-        Main epoch loop over all reactions.
-        Includes: shuffling, loss computation, grad updates, callbacks.
+        Main training loop across epochs.
+        Performs:
+        - Random reaction shuffling
+        - Forward & backward passes
+        - Gradient updates
+        - Periodic checkpointing and metric logging
         """
         for epoch in range(1, self.epochs + 1):
-            self.debug_print = epoch <= 2  # print raw energies only first 2 epochs
+            # Only print raw energies during first 2 epochs
+            self.debug_print = epoch <= 2
             random.shuffle(self.reactions)
-
             loss_sum = defaultdict(float)
 
+            # Loop through all reactions
             for batch in self.reactions:
                 with tf.GradientTape() as tape:
                     loss, lmf_, ts_name = self._reaction_forward(batch)
+                    # Scale loss by dataset-specific weight
                     scaled = loss * self.scale[ts_name] / self.group_size[ts_name] / 100
 
-                    # Penalize negative LMFs (non-physical)
+                    # Apply penalty for negative LMF values (non-physical)
                     lmf_penalty_zero = self.neg_punish * tf.reduce_mean(
                         tf.square(tf.nn.relu(-lmf_))
                     )
-                    if ts_name != 'FracP':  # skip penalty for fractional-charge set
+                    if ts_name != 'FracP':  # Skip for fractional-charge test set
                         scaled += lmf_penalty_zero
 
+                # Compute gradients
                 grads = tape.gradient(scaled, self.model.trainable_variables)
 
-                # Debug once: how many gradients are None?
+                # Debug: count how many gradients are None (e.g., disconnected vars)
                 if epoch == 1 and batch is self.reactions[0]:
                     n_none = sum(g is None for g in grads)
                     logging.info("grad debug: %d/%d gradients are None",
                                  n_none, len(grads))
 
+                # Apply gradient updates
                 self.optimizer.apply_gradients(
                     zip(grads, self.model.trainable_variables)
                 )
                 loss_sum[ts_name] += float(loss)
 
-            # Bookkeeping: compute mean MAE per set
+            # Compute mean MAE per test set and overall WTMAD-2
             mean_mae_per_set = {
                 ts: loss_sum[ts] / self.group_size[ts]
                 for ts in loss_sum
             }
             total_react = sum(self.group_size[ts] for ts in loss_sum)
             mean_mae_per_set["MAE_total"] = sum(loss_sum.values()) / total_react
-            self.model.MAE_train = mean_mae_per_set  # make visible to callbacks
+            self.model.MAE_train = mean_mae_per_set  # Exposed for callbacks
 
+            # Log epoch summary
             self._log_epoch(epoch, loss_sum)
 
-            # Old-style callbacks
+            # Run callbacks for metrics and checkpointing
             self.metric_cb.on_epoch_end(epoch, logs=None)
             self.save_cb.on_epoch_end(epoch, logs=None)
 
+            # Save TurboMole-style checkpoint every 200 epochs
             if epoch == 2 or epoch % 200 == 0:
                 self._save_checkpoint(epoch, checkpoint_dir)
 
-        # Final TurboMole weights dump
+        # Save final weights after training
         self.dump_branch_weights(
             self.model,
             base=str(checkpoint_dir / "final_weights"),
@@ -229,68 +233,5 @@ class Trainer:
         )
 
     # ──────────────────────────────────────────────────────────
-    @staticmethod
-    def dump_branch_weights(model, base: str, epoch_num: int):
-        """
-        Export NN weights in TurboMole-style format.
 
-        Writes two single-column CSV files:
-
-            {base}_exx_{epoch_num}
-            {base}_mp2_{epoch_num}
-
-        Rules:
-        * Hidden layers duplicated into both files
-        * Final Dense(2) split row-0 → EXX, row-1 → MP2
-        """
-        rows_exx, rows_mp2 = [], []
-
-        for layer in model.layers:
-            Wb = layer.get_weights()
-            if len(Wb) != 2:   # skip Input, DFTLayer, etc.
-                continue
-            W, b = Wb
-
-            if b.shape[0] > 2:  # hidden layer
-                for col in W.T:
-                    rows_exx.append(col); rows_mp2.append(col)
-                rows_exx.append(b); rows_mp2.append(b)
-            else:  # final layer (out=2)
-                Wt = W.T
-                rows_exx.append(Wt[0]); rows_mp2.append(Wt[1])
-                rows_exx.append(np.array([b[0]]))
-                rows_mp2.append(np.array([b[1]]))
-
-        for tag, rows in (('_exx_', rows_exx), ('_mp2_', rows_mp2)):
-            fname = f"{base}{tag}{epoch_num}"
-            with open(fname, 'w', newline='', encoding='utf-8') as f:
-                w = csv.writer(f)
-                for r in rows:
-                    for v in r:
-                        w.writerow([f"{v:24.17E}"])
-
-    # ──────────────────────────────────────────────────────────
-    def _log_epoch(self, epoch: int, loss_sum: Dict[str, float]):
-        """Print per-testset MAEs and global WTMAD-2."""
-        log_parts = []
-        wtmad_2 = 0.0
-        for name in self.testset_names:
-            avg_mae = loss_sum[name] / self.group_size[name]
-            if name not in ('W417', 'BH76_full', 'FracP'):  # exclude from WTMAD-2
-                wtmad_2 += avg_mae * self.scale[name] / 100
-            log_parts.append(f"{name}: {avg_mae:7.3f} kcal/mol")
-
-        ram = self.process.memory_info().rss / 1024**2
-        print(f"Epoch {epoch:3d}/{self.epochs} | RAM {ram:7.1f} MB | "
-              + " | ".join(log_parts))
-        print(f"WTMAD-2 {wtmad_2:7.1f} kcal/mol")
-
-    def _save_checkpoint(self, epoch: int, checkpoint_dir: Path):
-        """Dump branch weights every N epochs."""
-        self.dump_branch_weights(
-            self.model,
-            base=str(checkpoint_dir / "weights_epoch"),
-            epoch_num=epoch
-        )
-        print(f" ↳ wrote weights_epoch_exx_{epoch}  weights_epoch_mp2_{epoch}")
 
