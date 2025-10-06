@@ -59,7 +59,7 @@ The final results include total energies and can be compared across different te
 
 ## 💬 Acknowledgements
 
-Some scripts and comments were refined with the assistance of **ChatGPT** to improve clarity and readability.
+The scripts and comments were refined with the assistance of **ChatGPT** to improve clarity and readability.
 
 
 
