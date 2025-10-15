@@ -56,6 +56,44 @@ The final results include total energies and can be compared across different te
 
 ---
 
+## 🧩 4. Weights and Biases
+
+The **`weights_and_biases/`** directory contains the trained neural network parameters (weights and biases) for all functional variants.  
+Each file corresponds to a specific **functional family**, **correlation flavor**, **training dataset**, **LMF type**, and **epoch**.
+
+---
+
+**Naming convention:**
+- **`corr`** – Correlation flavor used: `b95` (B95) or `b97` (B97)  
+- **`functional`** – Functional type: `lh`, `ldh`, `dl2dh`, or `dldh`  
+- **`trainset`** – Training dataset:  
+  - `bw` = BH76/W4-17  
+  - `20` = SLIM20 + BW  
+  - `16` = SLIM16 + BW  
+- **`head`** – LMF type: `exx` (exchange) or `mp2` (MP2 correlation)  
+- **`epoch`** – Epoch number of the trained checkpoint  
+- **`_disp`** – Indicates that **D4 dispersion** was included during training  
+
+---
+
+**Examples:**
+
+- `b95_dl2dh_16_weights_epoch_exx_800`  
+  → B95c, DL²DH, trained on SLIM16 + BW, **EXX** LMF, epoch 800, no dispersion  
+
+- `b97_dldh_bw_weights_epoch_mp2_2000_disp`  
+  → B97c, DLDH, trained on BW, **MP2** LMF, epoch 2000, with dispersion  
+
+---
+
+**The folder currently contains 45 files**, covering:
+
+- Four functional families (**LH**, **LDH**, **DL²DH**, **DLDH**)  
+- Two correlation flavors (**B95c**, **B97c**)  
+- Three training set combinations (**BW**, **SLIM20 + BW**, **SLIM16 + BW**)  
+- Both **dispersion-free** and **dispersion-included** variants  
+
+---
 
 ## 💬 Acknowledgements
 
