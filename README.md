@@ -81,8 +81,8 @@ Each file corresponds to a specific **functional family**, **correlation flavor*
 - `b95_dl2dh_16_weights_epoch_exx_800`  
   → B95c, DL²DH, trained on SLIM16 + BW, **EXX** LMF, epoch 800, no dispersion  
 
-- `b97_dldh_bw_weights_epoch_mp2_2000_disp`  
-  → B97c, DLDH, trained on BW, **MP2** LMF, epoch 2000, with dispersion  
+- `b97_dldh_bw_weights_epoch_mp2_800_disp`  
+  → B97c, DLDH, trained on BW, **MP2** LMF, epoch 800, with dispersion  
 
 ---
 
