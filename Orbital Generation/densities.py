@@ -11,7 +11,7 @@
 # Uses **batched UMP2** evaluation to avoid memory issues
 # on large integration grids.
 #
-# Original author: Szymon Śmigas
+# Original author: Szymon Śmiga (szsmiga@fizyka.umk.pl)
 # Modifications: Nora Kovacs (kovacs@tu-berlin.de)
 
 import os, argparse
