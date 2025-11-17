@@ -3,7 +3,7 @@
 #
 # Evaluate density-derived quantities (EXX, MP2, …) on an arbitrary grid.
 #
-# Original author: Szymon Śmigas
+# Original author: Szymon Śmiga (szsmiga@fizyka.umk.pl)
 # Modifications:Nora Kovacs (kovacs@tu-berlin.de)
 
 import numpy as np
