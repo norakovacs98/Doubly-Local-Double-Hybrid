@@ -54,6 +54,19 @@ This part performs post-SCF evaluation of the trained functionals on the benchma
 
 The final results include total energies and can be compared across different test sets and dispersion corrections.
 
+📊 Benchmark test sets
+
+The evaluation is performed on the following benchmark test sets, each implemented as a separate Python module:
+
+slim20.py – SLIM20 subset of GMTKN55
+
+slim16.py – SLIM16 subset of GMTKN55
+
+BH76RC.py – revised BH76 reaction barrier set
+
+MB08-165.py – MB08-165 main-group thermochemistry test set
+
+Each test set script defines the corresponding reactions, molecules and reference energies.
 ---
 
 ## 🧩 4. Weights and Biases
